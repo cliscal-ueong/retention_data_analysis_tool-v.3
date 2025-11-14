@@ -539,22 +539,22 @@
                 <input type="file" id="fileInput" accept=".xlsx,.xls" multiple>
             </div>
 
-            <div style="margin-bottom: 15px; background: #f7fafc; padding: 15px; border-radius: 8px;">
-                <label style="display: block; margin-bottom: 10px; font-weight: 600;">
-                    📋 기존 결과 불러오기 (선택사항)
-                </label>
-                <button class="btn" style="background: #ff6b6b; color: white;" onclick="document.getElementById('jsonInput').click()">
-                    📂 JSON 파일 선택
-                </button>
-                <span id="jsonFileName" style="margin-left: 10px; color: #4a5568; font-size: 14px;"></span>
-                <input type="file" id="jsonInput" accept=".json" style="display: none;">
-                <p style="color: #718096; font-size: 12px; margin-top: 10px;">
-                    💡 <strong>증분 업데이트 방법:</strong> 이전에 다운로드한 retention_result.json을 업로드하면 기존 데이터와 새 엑셀 데이터가 합쳐집니다.<br>
-                    예) 7월 JSON + 8월 Excel → 7+8월 통합 분석
-                </p>
+            <div style="margin-top: 20px; margin-bottom: 15px;">
+                <div class="upload-area" id="jsonUploadArea" style="border-color: #cbd5e0; background: #f7fafc;">
+                    <div class="upload-icon">📋</div>
+                    <h3>📋 JSON 파일 업로드 (여러 파일 선택 가능)</h3>
+                    <p style="color: #ff6b6b; font-weight: 600; margin-top: 10px; font-size: 16px;">
+                        ✨ Ctrl/Cmd 누르고 여러 파일 선택 또는 드래그 앤 드롭
+                    </p>
+                    <p style="color: #718096; margin-top: 5px; font-size: 14px;">
+                        JSON 파일만으로도 분석 가능 | 엑셀과 함께 업로드하면 데이터 통합
+                    </p>
+                    <input type="file" id="jsonInput" accept=".json" multiple style="display: none;">
+                </div>
             </div>
 
             <div class="file-list" id="fileList"></div>
+            <div class="file-list" id="jsonFileList" style="margin-top: 10px;"></div>
 
             <div style="text-align: center; margin-top: 20px; display: flex; gap: 10px; justify-content: center;">
                 <button class="btn" style="background: #ff8787; color: white;" onclick="document.getElementById('fileInput').click()">
@@ -780,6 +780,7 @@
 
     <script>
         let uploadedFiles = [];
+        let uploadedJsonFiles = []; // JSON 파일 배열 추가
         let existingData = null;
         let retentionResult = null;
         let originalRetentionResult = null; // 필터링 전 원본 데이터
@@ -791,12 +792,47 @@
 
         // 파일 업로드 UI
         const uploadArea = document.getElementById('uploadArea');
+        const jsonUploadArea = document.getElementById('jsonUploadArea');
         const fileInput = document.getElementById('fileInput');
         const jsonInput = document.getElementById('jsonInput');
         const fileList = document.getElementById('fileList');
+        const jsonFileList = document.getElementById('jsonFileList');
         const calculateBtn = document.getElementById('calculateBtn');
 
         uploadArea.addEventListener('click', () => fileInput.click());
+        
+        // JSON 업로드 영역 이벤트
+        jsonUploadArea.addEventListener('click', () => jsonInput.click());
+        
+        jsonUploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            jsonUploadArea.classList.add('dragover');
+        });
+
+        jsonUploadArea.addEventListener('dragleave', () => {
+            jsonUploadArea.classList.remove('dragover');
+        });
+
+        jsonUploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            jsonUploadArea.classList.remove('dragover');
+            
+            const newFiles = Array.from(e.dataTransfer.files).filter(f => 
+                f.name.endsWith('.json')
+            );
+            
+            // 중복 제거
+            const existingNames = uploadedJsonFiles.map(f => f.name);
+            const uniqueNewFiles = newFiles.filter(f => !existingNames.includes(f.name));
+            
+            if (uniqueNewFiles.length < newFiles.length) {
+                alert(`${newFiles.length - uniqueNewFiles.length}개의 중복 파일은 제외되었습니다.`);
+            }
+            
+            uploadedJsonFiles = [...uploadedJsonFiles, ...uniqueNewFiles];
+            displayJsonFileList();
+            updateCalculateButton();
+        });
         
         uploadArea.addEventListener('dragover', (e) => {
             e.preventDefault();
@@ -825,7 +861,7 @@
             
             uploadedFiles = [...uploadedFiles, ...uniqueNewFiles];
             displayFileList();
-            calculateBtn.disabled = uploadedFiles.length === 0;
+            updateCalculateButton();
         });
 
         fileInput.addEventListener('change', (e) => {
@@ -843,37 +879,31 @@
             
             uploadedFiles = [...uploadedFiles, ...uniqueNewFiles];
             displayFileList();
-            calculateBtn.disabled = uploadedFiles.length === 0;
+            updateCalculateButton();
             
             // input 초기화 (같은 파일 다시 선택 가능하도록)
             e.target.value = '';
         });
 
-        jsonInput.addEventListener('change', async (e) => {
-            const file = e.target.files[0];
-            if (file) {
-                try {
-                    const text = await file.text();
-                    existingData = JSON.parse(text);
-                    
-                    // raw_transactions 확인
-                    if (!existingData.raw_transactions) {
-                        alert('⚠️ 이 JSON 파일은 구버전이라 원본 데이터가 없습니다.\n새로 다운로드한 JSON 파일을 사용해주세요.');
-                        existingData = null;
-                        document.getElementById('jsonFileName').textContent = '';
-                        return;
-                    }
-                    
-                    const recordCount = existingData.raw_transactions.length.toLocaleString();
-                    const period = existingData.metadata.data_period;
-                    document.getElementById('jsonFileName').textContent = `✅ ${file.name} (${recordCount}건, ${period})`;
-                    alert(`✅ 기존 데이터 로드 완료!\n\n📊 ${recordCount}건의 거래 데이터\n📅 기간: ${period}\n\n새 엑셀 파일과 합쳐서 계산됩니다.`);
-                } catch (error) {
-                    alert('❌ JSON 파일 읽기 오류: ' + error.message);
-                    existingData = null;
-                    document.getElementById('jsonFileName').textContent = '';
-                }
+        jsonInput.addEventListener('change', (e) => {
+            const newFiles = Array.from(e.target.files).filter(f => 
+                f.name.endsWith('.json')
+            );
+            
+            // 중복 제거
+            const existingNames = uploadedJsonFiles.map(f => f.name);
+            const uniqueNewFiles = newFiles.filter(f => !existingNames.includes(f.name));
+            
+            if (uniqueNewFiles.length < newFiles.length) {
+                alert(`${newFiles.length - uniqueNewFiles.length}개의 중복 파일은 제외되었습니다.`);
             }
+            
+            uploadedJsonFiles = [...uploadedJsonFiles, ...uniqueNewFiles];
+            displayJsonFileList();
+            updateCalculateButton();
+            
+            // input 초기화 (같은 파일 다시 선택 가능하도록)
+            e.target.value = '';
         });
 
         function displayFileList() {
@@ -903,18 +933,64 @@
             }).join('');
         }
 
+        function displayJsonFileList() {
+            if (uploadedJsonFiles.length === 0) {
+                jsonFileList.innerHTML = '';
+                return;
+            }
+            
+            const totalSize = uploadedJsonFiles.reduce((sum, f) => sum + f.size, 0);
+            const totalSizeMB = (totalSize / 1024 / 1024).toFixed(2);
+            
+            jsonFileList.innerHTML = `
+                <div style="background: #f0f4f8; padding: 15px; border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;">
+                    <strong>📋 업로드된 JSON: ${uploadedJsonFiles.length}개 (${totalSizeMB}MB)</strong>
+                    <button class="btn" style="padding: 5px 15px; background: #f56565; color: white; font-size: 12px;" onclick="clearAllJsonFiles()">
+                        🗑️ 전체 제거
+                    </button>
+                </div>
+            ` + uploadedJsonFiles.map((f, i) => {
+                const sizeMB = (f.size / 1024 / 1024).toFixed(2);
+                return `
+                    <div class="file-item">
+                        <span>📋 ${f.name} <small style="color: #718096;">(${sizeMB}MB)</small></span>
+                        <button class="btn" style="padding: 5px 10px; font-size: 12px;" onclick="removeJsonFile(${i})">❌ 제거</button>
+                    </div>
+                `;
+            }).join('');
+        }
+
         function removeFile(index) {
             uploadedFiles.splice(index, 1);
             displayFileList();
-            calculateBtn.disabled = uploadedFiles.length === 0;
+            updateCalculateButton();
         }
         
         function clearAllFiles() {
             if (confirm(`${uploadedFiles.length}개의 파일을 모두 제거하시겠습니까?`)) {
                 uploadedFiles = [];
                 displayFileList();
-                calculateBtn.disabled = true;
+                updateCalculateButton();
             }
+        }
+
+        function removeJsonFile(index) {
+            uploadedJsonFiles.splice(index, 1);
+            displayJsonFileList();
+            updateCalculateButton();
+        }
+        
+        function clearAllJsonFiles() {
+            if (confirm(`${uploadedJsonFiles.length}개의 JSON 파일을 모두 제거하시겠습니까?`)) {
+                uploadedJsonFiles = [];
+                displayJsonFileList();
+                updateCalculateButton();
+            }
+        }
+
+        function updateCalculateButton() {
+            // 엑셀 또는 JSON 중 하나라도 있으면 계산 가능
+            calculateBtn.disabled = (uploadedFiles.length === 0 && uploadedJsonFiles.length === 0);
         }
 
         // 리텐션 계산
@@ -925,16 +1001,37 @@
             try {
                 const allData = [];
                 
-                // 기존 JSON 데이터가 있으면 먼저 추가
-                if (existingData && existingData.raw_transactions) {
-                    console.log(`기존 JSON 데이터 ${existingData.raw_transactions.length}건 로드`);
-                    allData.push(...existingData.raw_transactions);
+                // 업로드한 JSON 파일들의 데이터 추가
+                for (const file of uploadedJsonFiles) {
+                    try {
+                        const text = await file.text();
+                        const jsonData = JSON.parse(text);
+                        
+                        // raw_transactions 확인
+                        if (!jsonData.raw_transactions) {
+                            alert(`⚠️ ${file.name}은(는) 구버전이라 원본 데이터가 없습니다.\n새로 다운로드한 JSON 파일을 사용해주세요.`);
+                            continue;
+                        }
+                        
+                        console.log(`${file.name}: ${jsonData.raw_transactions.length}건 로드`);
+                        allData.push(...jsonData.raw_transactions);
+                    } catch (error) {
+                        alert(`❌ ${file.name} 읽기 오류: ${error.message}`);
+                        continue;
+                    }
                 }
                 
-                // 새로 업로드한 엑셀 파일 데이터 추가
+                // 엑셀 파일 데이터 추가
                 for (const file of uploadedFiles) {
                     const data = await readExcelFile(file);
                     allData.push(...data);
+                }
+
+                if (allData.length === 0) {
+                    alert('⚠️ 처리할 데이터가 없습니다. 파일을 업로드해주세요.');
+                    document.getElementById('loading').style.display = 'none';
+                    calculateBtn.disabled = false;
+                    return;
                 }
 
                 console.log(`총 ${allData.length}건 데이터로 계산 시작`);
@@ -943,10 +1040,6 @@
                 displayResults(retentionResult);
                 document.getElementById('results').classList.remove('hidden');
                 document.getElementById('loading').style.display = 'none';
-                
-                // 기존 데이터 초기화 (다음 계산을 위해)
-                existingData = null;
-                document.getElementById('jsonFileName').textContent = '';
                 
                 // 스크롤 이동
                 document.getElementById('results').scrollIntoView({ behavior: 'smooth' });
